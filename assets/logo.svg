@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="46" height="46" role="img" aria-label="U2GO logo">
+  <defs>
+    <linearGradient id="y2mGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff5e3a" />
+      <stop offset="50%" stop-color="#f72751" />
+      <stop offset="100%" stop-color="#dc1457" />
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="64" height="64" rx="12" ry="12" fill="url(#y2mGrad)" />
+  <!-- Top two thin horizontal accent bars -->
+  <rect x="24.5" y="13" width="15" height="2.6" rx="0.8" fill="#ffffff" />
+  <rect x="24.5" y="18" width="15" height="2.6" rx="0.8" fill="#ffffff" />
+  <!-- Downward arrow shaft and arrowhead -->
+  <path d="M24.5 23h15v10.5h7.8L32 48.2 16.7 33.5h7.8V23z" fill="#ffffff" />
+  <!-- Bottom tray bar -->
+  <rect x="16.5" y="50.5" width="31" height="3.2" rx="1" fill="#ffffff" />
+</svg>
