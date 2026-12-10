@@ -32,8 +32,18 @@ except ImportError:
 BASE_DIR = Path(__file__).resolve().parent
 ALLOWED_STATIC_EXTENSIONS = {".html", ".css", ".js", ".svg", ".png", ".webp", ".ico", ".jpg", ".jpeg"}
 
-HOST = os.environ.get("HOST", "127.0.0.1")
+# Locally defaults to 127.0.0.1:8765.
+# On cloud platforms that inject PORT without HOST (Render, Railway, Fly, Heroku),
+# automatically binds 0.0.0.0 unless HOST is explicitly set.
 PORT = int(os.environ.get("PORT", "8765"))
+HOST = os.environ.get("HOST") or ("0.0.0.0" if os.environ.get("PORT") else "127.0.0.1")
+
+# Comma-separated allowed CORS origins for split frontend/backend hosting, or "*" (default).
+ALLOWED_ORIGINS = [
+    o.strip().rstrip("/")
+    for o in os.environ.get("ALLOWED_ORIGINS", "*").split(",")
+    if o.strip()
+]
 
 
 def find_ffmpeg() -> str | None:
@@ -427,12 +437,41 @@ class U2GORequestHandler(BaseHTTPRequestHandler):
     server_version = "U2GO/1.0"
 
     def log_message(self, format: str, *args: Any) -> None:
-        sys.stdout.write(f"[U2GO] {self.address_string()} - {format % args}\n")
+        client_ip = (self.headers.get("X-Forwarded-For") or self.address_string()).split(",")[0].strip()
+        sys.stdout.write(f"[U2GO] {client_ip} - {format % args}\n")
         sys.stdout.flush()
+
+    def send_cors_headers(self) -> None:
+        origin = (self.headers.get("Origin") or "").strip().rstrip("/")
+        if "*" in ALLOWED_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", "*")
+        elif origin and origin in ALLOWED_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+        self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Accept")
+        self.send_header("Access-Control-Expose-Headers", "Content-Disposition, Content-Length")
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self.send_cors_headers()
+        self.send_header("Access-Control-Max-Age", "86400")
+        self.end_headers()
+
+    def do_HEAD(self) -> None:
+        parsed = urlparse(self.path)
+        if parsed.path == "/api/health":
+            self.send_response(HTTPStatus.OK)
+            self.send_cors_headers()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.end_headers()
+            return
+        self.serve_static(parsed.path, head_only=True)
 
     def send_json(self, status: int, payload: dict[str, Any]) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
+        self.send_cors_headers()
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
@@ -503,6 +542,7 @@ class U2GORequestHandler(BaseHTTPRequestHandler):
                 utf8_name = quote(download_name)
 
                 self.send_response(HTTPStatus.OK)
+                self.send_cors_headers()
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(file_size))
                 self.send_header(
@@ -533,7 +573,7 @@ class U2GORequestHandler(BaseHTTPRequestHandler):
         # Serve static frontend assets
         self.serve_static(path)
 
-    def serve_static(self, req_path: str) -> None:
+    def serve_static(self, req_path: str, head_only: bool = False) -> None:
         rel = "index.html" if req_path in ("/", "") else req_path.lstrip("/")
         target = (BASE_DIR / rel).resolve()
 
@@ -560,10 +600,12 @@ class U2GORequestHandler(BaseHTTPRequestHandler):
 
         data = target.read_bytes()
         self.send_response(HTTPStatus.OK)
+        self.send_cors_headers()
         self.send_header("Content-Type", content_type or "application/octet-stream")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(data)
+        if not head_only:
+            self.wfile.write(data)
 
 
 def main() -> None:

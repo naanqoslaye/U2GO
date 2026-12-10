@@ -18,6 +18,29 @@
   const modalBody = document.getElementById('y2mModalBody');
   const modalClose = document.getElementById('y2mModalClose');
 
+  // Resolve API base URL for both local server (HOST/PORT) and live domain hosting
+  function resolveApiBase() {
+    const cfg = window.U2GO_CONFIG || {};
+    const metaTag = document.querySelector('meta[name="u2go-api-base"]');
+    const metaBase = metaTag ? (metaTag.getAttribute('content') || '').trim() : '';
+    const configured = (cfg.apiBase || metaBase || '').trim().replace(/\/+$/, '');
+    if (configured) return configured;
+
+    // When opened directly via file://, point at the local Python server
+    if (window.location.protocol === 'file:') {
+      return (cfg.localFallbackApiBase || 'http://127.0.0.1:8765').replace(/\/+$/, '');
+    }
+
+    // Same-origin by default (works on http://127.0.0.1:8765, custom HOST/PORT, and live domain)
+    return '';
+  }
+
+  const API_BASE = resolveApiBase();
+
+  function apiUrl(path) {
+    return API_BASE + path;
+  }
+
   // Mode configs matching the header navigation and supported service pills
   const MODES = {
     youtube: {
@@ -384,7 +407,7 @@
   async function fetchVideoInfo(url) {
     showSpinner('Fetching available video & audio formats...');
     try {
-      const resp = await fetch('/api/info?url=' + encodeURIComponent(url));
+      const resp = await fetch(apiUrl('/api/info?url=' + encodeURIComponent(url)));
       const data = await resp.json();
       if (!resp.ok || data.error) {
         throw new Error(data.error || 'Unable to fetch video information.');
@@ -398,7 +421,7 @@
   async function fetchSearchResults(keyword) {
     showSpinner('Searching videos for "' + keyword + '"...');
     try {
-      const resp = await fetch('/api/search?q=' + encodeURIComponent(keyword));
+      const resp = await fetch(apiUrl('/api/search?q=' + encodeURIComponent(keyword)));
       const data = await resp.json();
       if (!resp.ok || data.error) {
         throw new Error(data.error || 'Search failed.');
@@ -502,7 +525,7 @@
         format_id: opts.formatId || ''
       });
 
-      const resp = await fetch('/api/download?' + qs.toString());
+      const resp = await fetch(apiUrl('/api/download?' + qs.toString()));
       window.clearInterval(ticker);
 
       if (!resp.ok) {
