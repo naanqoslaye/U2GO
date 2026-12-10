@@ -1,23 +1,24 @@
 # U2GO — Video & Audio Downloader
 
-Responsive frontend UI and Python backend powered by `yt-dlp` and `FFmpeg`. Works identically both locally (`http://127.0.0.1:8765`) and when hosted on a live domain.
+Responsive frontend UI, local/Render Python backend (`server.py`), shared Python API client (`api_client.py`), and Cloudflare Python Worker (`src/index.py`) configured for `http://127.0.0.1:8765`, `*.onrender.com`, and `*.workers.dev`.
 
 ## Requirements
 
 - Python 3.10+
-- [FFmpeg](https://ffmpeg.org/) (for MP3 conversion and high-resolution MP4 video+audio merging)
+- [FFmpeg](https://ffmpeg.org/) (for MP3 conversion and high-resolution MP4 video+audio merging on `server.py`)
 - `yt-dlp` (installed via `requirements.txt`)
+- [Wrangler](https://developers.cloudflare.com/workers/wrangler/) (only needed to deploy `src/index.py` to Cloudflare Workers)
 
-## 1. Run Locally
+## 1. Run Locally (`http://127.0.0.1:8765`)
 
 ```bash
 pip install -r requirements.txt
 python server.py
 ```
 
-Open **http://127.0.0.1:8765/** in your browser.
+Open **http://127.0.0.1:8765/** in your browser (or check **http://127.0.0.1:8765/api/health**).
 
-To run on a custom host or port, set `HOST` and `PORT`:
+To override host/port:
 
 ```bash
 # PowerShell
@@ -27,46 +28,78 @@ $env:HOST="127.0.0.1"; $env:PORT="9000"; python server.py
 HOST=127.0.0.1 PORT=9000 python server.py
 ```
 
-## 2. Host on Your Live Domain
+## 2. Deploy Full Backend + Frontend on Render (`*.onrender.com`)
 
-### Option A — Single-origin full-stack deployment (Recommended)
-Deploy this repository using the included `Dockerfile` (or `render.yaml`) on **Render**, **Railway**, **Fly.io**, or a **VPS**, then attach your custom domain (e.g. `https://u2go.example.com`).
+Connect this repository to **Render** using the included `render.yaml` and `Dockerfile`:
+- Runs `server.py` inside Docker with Python 3.12, `yt-dlp`, and `FFmpeg` pre-installed.
+- Automatically binds `HOST=0.0.0.0` and Render's injected `$PORT`.
+- Serves both the frontend UI (`/`) and all live media APIs (`/api/health`, `/api/search`, `/api/info`, `/api/download`) on `https://<your-service>.onrender.com`.
 
-- `server.py` serves both the frontend UI and `/api/*` on the same domain.
-- When a cloud platform injects `PORT` without `HOST`, `server.py` automatically binds `0.0.0.0:$PORT`.
-- Leave `apiBase: ''` in `config.js` so all API requests automatically go to your live domain.
+## 3. Deploy Edge Entrypoint on Cloudflare Python Workers (`*.workers.dev`)
+
+`wrangler.toml` configures:
+- Python Worker entrypoint at `src/index.py` (`Default(WorkerEntrypoint)`) with `compatibility_flags = ["python_workers"]`
+- `workers_dev = true` (serves on `https://u2go.<account>.workers.dev`)
+- Workers Static Assets (`[assets]` + `.assetsignore`) with `run_worker_first = true` so `/api/*` always routes to `src/index.py` and never hits a static 404 mismatch
 
 ```bash
-docker build -t u2go .
-docker run -p 8765:8765 -e HOST=0.0.0.0 -e PORT=8765 u2go
+# Deploy Worker + static frontend assets to *.workers.dev
+npx wrangler deploy
+
+# Point the Worker at your Render deployment for /api/search, /api/info, /api/download
+npx wrangler secret put UPSTREAM_API_BASE
+# Enter e.g. https://u2go.onrender.com
 ```
 
-### Option B — Split hosting (Static frontend + separate Python backend)
-If you host the static files (`index.html`, `styles.css`, `config.js`, `app.js`, `assets/`) on GitHub Pages, Netlify, Vercel, or Cloudflare Pages and host `server.py` on a separate backend domain:
+### Runtime Compatibility Note (`yt_dlp` & `ffmpeg`)
 
-1. Edit `config.js` and set `apiBase` to your backend URL (no trailing slash):
-   ```js
-   window.U2GO_CONFIG = {
-     apiBase: 'https://api.yourdomain.com',
-     localFallbackApiBase: 'http://127.0.0.1:8765'
-   };
-   ```
-2. On your backend host, optionally restrict CORS to your live domain:
-   ```bash
-   ALLOWED_ORIGINS=https://yourdomain.com,https://www.yourdomain.com
-   ```
+| Feature | Local / Render Docker `server.py` | Cloudflare Python Worker (`src/index.py`) |
+|---|---|---|
+| `/api/health` & structured JSON errors | Supported | Supported |
+| Static frontend serving (`/`, `assets/*`) | Supported | Supported (via `ASSETS`) |
+| `find_ffmpeg()` / `shutil.which()` / local paths | Supported | **Not supported** (Pyodide/WASM sandbox, no OS binaries) |
+| `ffmpeg` subprocesses (MP3 / MP4 merging) | Supported | **Not supported** (no `subprocess` in Workers) |
+| `yt_dlp` native media extraction & downloads | Supported | **Not supported** (proxy to `*.onrender.com` via `UPSTREAM_API_BASE`) |
+
+Keep heavy media downloading and FFmpeg transcoding on your local or Render Docker `server.py`, and set `UPSTREAM_API_BASE` on Cloudflare Workers to your `https://<your-service>.onrender.com` URL so `/api/search`, `/api/info`, and `/api/download` proxy cleanly. Without `UPSTREAM_API_BASE`, those Worker routes return a structured `501` JSON explanation instead of crashing.
+
+## 4. Shared Python API Client (`api_client.py`)
+
+`api_client.py` dynamically selects `API_BASE` (`API_BASE` env var -> config -> default `http://127.0.0.1:8765`) and always checks HTTP status before decoding JSON so 404 plain-text `"Not Found"` responses raise a clear `APIError`.
+
+```python
+from api_client import U2GOClient
+
+# Defaults to http://127.0.0.1:8765 locally, or reads API_BASE env var
+client = U2GOClient()
+print(client.health())
+```
+
+### Quick Verification CLI
+
+```bash
+# 1) Local check (127.0.0.1:8765)
+python api_client.py
+
+# 2) Render (*.onrender.com) & Cloudflare Worker (*.workers.dev) check
+API_BASE=https://u2go.onrender.com python api_client.py
+API_BASE=https://u2go.<your-subdomain>.workers.dev python api_client.py
+```
 
 ## Environment Variables
 
-| Variable | Default | Description |
-|---|---|---|
-| `HOST` | `127.0.0.1` (or `0.0.0.0` when `PORT` is set) | Server bind address |
-| `PORT` | `8765` | Server listening port |
-| `ALLOWED_ORIGINS` | `*` | Comma-separated allowed CORS origins for split hosting |
+| Variable | Where | Default | Description |
+|---|---|---|---|
+| `HOST` | `server.py` | `127.0.0.1` (or `0.0.0.0` when `PORT` is set) | Bind address |
+| `PORT` | `server.py` | `8765` | Listening port |
+| `ALLOWED_ORIGINS` | `server.py` & Worker | `*` | Comma-separated CORS origins |
+| `UPSTREAM_API_BASE` | Cloudflare Worker | `""` | Render/VPS `server.py` URL (e.g. `https://u2go.onrender.com`) |
+| `API_BASE` | `api_client.py` | `http://127.0.0.1:8765` | Target API base URL for Python client calls |
 
 ## API Endpoints
 
-- `GET /api/health` (and `HEAD /api/health`) — Server status, Python version, `yt-dlp` version, and FFmpeg availability.
+- `GET /api/health` (and `HEAD /api/health`) — Runtime status, `yt-dlp` & FFmpeg availability.
 - `GET /api/search?q=<keyword>` — Searches videos and returns titles, thumbnails, durations, and URLs.
 - `GET /api/info?url=<video_url>` — Extracts metadata and available `Video (MP4)`, `MP3`, and `Audio` formats.
 - `GET /api/download?url=<video_url>&type=<video|mp3|audio>&quality=<...>&format_id=<...>` — Converts/merges and streams the requested file as an attachment.
+- Any unknown route (e.g. `/api/unknown`) — Returns `404` structured JSON `{"error": "Not Found", "path": "...", "status": 404}`.

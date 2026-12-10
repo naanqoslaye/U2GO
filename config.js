@@ -1,12 +1,12 @@
 // U2GO Frontend Runtime Configuration
 //
-// Leave `apiBase` empty ("") when the frontend and Python backend are served
-// from the same origin (e.g. http://127.0.0.1:8765 locally, or https://yourdomain.com
-// when deployed together with server.py).
+// Leave `apiBase` empty ("") for same-origin requests:
+//   - Local Python server: http://127.0.0.1:8765 (or custom HOST/PORT)
+//   - Render hosting:      https://<your-service>.onrender.com
+//   - Cloudflare Worker:   https://<worker>.workers.dev
 //
-// If you host the static frontend on one domain (e.g. GitHub Pages / Netlify)
-// and host server.py on a separate backend URL, set `apiBase` to your backend
-// origin without a trailing slash, e.g. "https://api.yourdomain.com".
+// Set `apiBase` only if hosting static files separately from your backend
+// (no trailing slash, e.g. "https://u2go.onrender.com").
 window.U2GO_CONFIG = {
   apiBase: '',
   localFallbackApiBase: 'http://127.0.0.1:8765'

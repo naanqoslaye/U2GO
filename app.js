@@ -41,6 +41,39 @@
     return API_BASE + path;
   }
 
+  // Always check HTTP status and response text before calling JSON.parse so a
+  // 404 plain-text "Not Found" response never throws an unguarded JSON error.
+  async function fetchJsonSafely(url) {
+    const resp = await fetch(url, {
+      headers: { Accept: 'application/json' }
+    });
+    const rawText = await resp.text();
+    let data = null;
+
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText);
+      } catch (_) {
+        data = null;
+      }
+    }
+
+    if (!resp.ok) {
+      const serverMsg =
+        (data && typeof data.error === 'string' && data.error) ||
+        (rawText && rawText.trim().slice(0, 180)) ||
+        resp.statusText ||
+        'Request failed';
+      throw new Error('HTTP ' + resp.status + ': ' + serverMsg);
+    }
+
+    if (!data || typeof data !== 'object') {
+      throw new Error('Server returned an unexpected non-JSON response (HTTP ' + resp.status + ').');
+    }
+
+    return data;
+  }
+
   // Mode configs matching the header navigation and supported service pills
   const MODES = {
     youtube: {
@@ -407,10 +440,9 @@
   async function fetchVideoInfo(url) {
     showSpinner('Fetching available video & audio formats...');
     try {
-      const resp = await fetch(apiUrl('/api/info?url=' + encodeURIComponent(url)));
-      const data = await resp.json();
-      if (!resp.ok || data.error) {
-        throw new Error(data.error || 'Unable to fetch video information.');
+      const data = await fetchJsonSafely(apiUrl('/api/info?url=' + encodeURIComponent(url)));
+      if (data.error) {
+        throw new Error(data.error);
       }
       renderConvertResult(data);
     } catch (err) {
@@ -421,10 +453,9 @@
   async function fetchSearchResults(keyword) {
     showSpinner('Searching videos for "' + keyword + '"...');
     try {
-      const resp = await fetch(apiUrl('/api/search?q=' + encodeURIComponent(keyword)));
-      const data = await resp.json();
-      if (!resp.ok || data.error) {
-        throw new Error(data.error || 'Search failed.');
+      const data = await fetchJsonSafely(apiUrl('/api/search?q=' + encodeURIComponent(keyword)));
+      if (data.error) {
+        throw new Error(data.error);
       }
       renderSearchGrid(data.results || []);
     } catch (err) {
@@ -529,12 +560,17 @@
       window.clearInterval(ticker);
 
       if (!resp.ok) {
-        let errMsg = 'Download failed on the server.';
-        try {
-          const errJson = await resp.json();
-          if (errJson && errJson.error) errMsg = errJson.error;
-        } catch (_) {}
-        throw new Error(errMsg);
+        const errText = await resp.text();
+        let errMsg = '';
+        if (errText) {
+          try {
+            const errJson = JSON.parse(errText);
+            if (errJson && errJson.error) errMsg = errJson.error;
+          } catch (_) {
+            errMsg = errText.trim().slice(0, 180);
+          }
+        }
+        throw new Error('HTTP ' + resp.status + ': ' + (errMsg || resp.statusText || 'Download failed on the server.'));
       }
 
       const blob = await resp.blob();

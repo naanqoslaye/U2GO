@@ -1,0 +1,15 @@
+# Exclude backend, worker source, config, and repo metadata from Workers Static Assets
+.git
+.gitignore
+.assetsignore
+.venv
+venv
+__pycache__
+*.py
+*.pyc
+src/
+wrangler.toml
+requirements.txt
+Dockerfile
+render.yaml
+README.md

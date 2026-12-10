@@ -47,7 +47,11 @@ ALLOWED_ORIGINS = [
 
 
 def find_ffmpeg() -> str | None:
-    """Locate ffmpeg executable in PATH or common Windows WinGet / system directories."""
+    """Locate ffmpeg executable in PATH or common Windows WinGet / system directories.
+
+    NOTE: Local/container Python runtime only. Cloudflare Python Workers (Pyodide/WASM)
+    cannot run shutil.which(), filesystem globs, subprocesses, or FFmpeg binaries.
+    """
     found = shutil.which("ffmpeg")
     if found:
         return found
@@ -460,13 +464,21 @@ class U2GORequestHandler(BaseHTTPRequestHandler):
 
     def do_HEAD(self) -> None:
         parsed = urlparse(self.path)
-        if parsed.path == "/api/health":
+        raw_path = parsed.path or "/"
+        path = raw_path.rstrip("/") if raw_path.startswith("/api/") else raw_path
+        if path == "/api/health":
             self.send_response(HTTPStatus.OK)
             self.send_cors_headers()
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.end_headers()
             return
-        self.serve_static(parsed.path, head_only=True)
+        if raw_path.startswith("/api/") or raw_path == "/api":
+            self.send_response(HTTPStatus.NOT_FOUND)
+            self.send_cors_headers()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.end_headers()
+            return
+        self.serve_static(raw_path, head_only=True)
 
     def send_json(self, status: int, payload: dict[str, Any]) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -480,13 +492,15 @@ class U2GORequestHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
-        path = parsed.path
+        raw_path = parsed.path or "/"
+        path = raw_path.rstrip("/") if raw_path.startswith("/api/") else raw_path
         params = parse_qs(parsed.query)
 
         if path == "/api/health":
             ffmpeg_path = find_ffmpeg()
             self.send_json(HTTPStatus.OK, {
                 "ok": True,
+                "runtime": "local-python-server",
                 "python": sys.version.split()[0],
                 "ytdlp": getattr(yt_dlp, "version", None).__version__ if yt_dlp else None,
                 "ffmpeg": bool(ffmpeg_path),
@@ -570,8 +584,16 @@ class U2GORequestHandler(BaseHTTPRequestHandler):
                     shutil.rmtree(tmp_dir, ignore_errors=True)
             return
 
+        # Unknown /api/* route -> structured JSON 404 (never plain-text/HTML "Not Found")
+        if raw_path.startswith("/api/") or raw_path == "/api":
+            self.send_json(
+                HTTPStatus.NOT_FOUND,
+                {"error": "Not Found", "path": raw_path, "status": 404},
+            )
+            return
+
         # Serve static frontend assets
-        self.serve_static(path)
+        self.serve_static(raw_path)
 
     def serve_static(self, req_path: str, head_only: bool = False) -> None:
         rel = "index.html" if req_path in ("/", "") else req_path.lstrip("/")
@@ -581,11 +603,22 @@ class U2GORequestHandler(BaseHTTPRequestHandler):
         try:
             target.relative_to(BASE_DIR)
         except ValueError:
-            self.send_error(HTTPStatus.FORBIDDEN, "Forbidden")
+            if head_only:
+                self.send_response(HTTPStatus.FORBIDDEN)
+                self.send_cors_headers()
+                self.end_headers()
+            else:
+                self.send_json(HTTPStatus.FORBIDDEN, {"error": "Forbidden", "path": req_path, "status": 403})
             return
 
         if not target.is_file() or target.suffix.lower() not in ALLOWED_STATIC_EXTENSIONS:
-            self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
+            if head_only:
+                self.send_response(HTTPStatus.NOT_FOUND)
+                self.send_cors_headers()
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+            else:
+                self.send_json(HTTPStatus.NOT_FOUND, {"error": "Not Found", "path": req_path, "status": 404})
             return
 
         content_type, _ = mimetypes.guess_type(str(target))

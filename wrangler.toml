@@ -1,0 +1,26 @@
+name = "u2go"
+main = "src/index.py"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["python_workers"]
+
+# Enables https://u2go.<your-subdomain>.workers.dev
+workers_dev = true
+
+# Optional: attach a custom domain you own in Cloudflare DNS
+# routes = [
+#   { pattern = "u2go.yourdomain.com", custom_domain = true }
+# ]
+
+# Serves index.html, styles.css, config.js, app.js, and assets/* cleanly on
+# *.workers.dev while letting src/index.py intercept /api/* first.
+# Non-frontend files (server.py, src/, wrangler.toml, etc.) are excluded via .assetsignore.
+[assets]
+directory = "."
+binding = "ASSETS"
+run_worker_first = true
+
+[vars]
+ALLOWED_ORIGINS = "*"
+# Point this at your Render deployment (e.g. "https://u2go.onrender.com")
+# or configure securely with: npx wrangler secret put UPSTREAM_API_BASE
+UPSTREAM_API_BASE = ""
