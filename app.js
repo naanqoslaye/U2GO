@@ -178,22 +178,17 @@
     });
   });
 
-  // Extract YouTube video ID if a URL was pasted
-  function extractYouTubeId(input) {
-    const patterns = [
-      /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/|youtube\.com\/embed\/)([A-Za-z0-9_-]{8,15})/,
-      /^[A-Za-z0-9_-]{11}$/
-    ];
-    for (let i = 0; i < patterns.length; i++) {
-      const match = input.match(patterns[i]);
-      if (match) return match[1] || match[0];
-    }
-    return null;
+  function isLikelyUrl(input) {
+    return /^https?:\/\//i.test(input) || /^(www\.)?(youtube\.com|youtu\.be|facebook\.com|fb\.watch|instagram\.com|tiktok\.com|vimeo\.com)/i.test(input);
   }
 
-  // Generate crisp SVG thumbnail data URI so offline demo thumbnails always render cleanly
+  function normalizeUrl(input) {
+    return /^https?:\/\//i.test(input) ? input : 'https://' + input;
+  }
+
+  // Fallback SVG thumbnail if a video has no thumbnail URL
   function createThumbDataUri(label, accent) {
-    const safeLabel = label.replace(/[<>&"]/g, '').slice(0, 34);
+    const safeLabel = (label || 'U2GO').replace(/[<>&"]/g, '').slice(0, 34);
     const svg =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180">' +
       '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">' +
@@ -211,27 +206,82 @@
   }
 
   function escapeHtml(str) {
-    return str
+    return String(str || '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
   }
 
+  function showError(message) {
+    converterOutput.classList.remove('d-none');
+    converterOutput.innerHTML =
+      '<div class="block_error"><p>' + escapeHtml(message) + '</p></div>';
+  }
+
+  function showSpinner(text) {
+    converterOutput.classList.remove('d-none');
+    converterOutput.innerHTML =
+      '<div class="spinner"><div class="spinner-ring"></div><span>' + escapeHtml(text) + '</span></div>';
+  }
+
+  function buildFormatRow(item, mediaType, video) {
+    const badgeHtml = item.badge ? '<span class="quality-badge">' + escapeHtml(item.badge) + '</span>' : '';
+    const disabledAttr = item.available === false ? ' disabled style="opacity:0.55;cursor:not-allowed;"' : '';
+    const qualityVal = mediaType === 'video' ? String(item.height || '') : String(item.quality || '');
+    const formatIdVal = String(item.format_id || '');
+
+    return (
+      '<tr>' +
+        '<td>' + escapeHtml(item.label) + badgeHtml + '</td>' +
+        '<td>' + escapeHtml(item.size || 'Auto') + '</td>' +
+        '<td>' +
+          '<button type="button" class="inn-button"' + disabledAttr +
+            ' data-url="' + escapeHtml(video.url) + '"' +
+            ' data-title="' + escapeHtml(video.title) + '"' +
+            ' data-type="' + escapeHtml(mediaType) + '"' +
+            ' data-quality="' + escapeHtml(qualityVal) + '"' +
+            ' data-format-id="' + escapeHtml(formatIdVal) + '"' +
+            ' data-format-label="' + escapeHtml(item.label) + '">' +
+            '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">' +
+              '<path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5"/>' +
+              '<path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708z"/>' +
+            '</svg>' +
+            '<span>Download</span>' +
+          '</button>' +
+        '</td>' +
+      '</tr>'
+    );
+  }
+
   // Render the U2GO single-video conversion panel (Video / mp3 / Audio tabs)
   function renderConvertResult(video) {
-    const thumbSrc = video.thumb || createThumbDataUri(video.title, '#c10841');
+    const thumbSrc = video.thumbnail || createThumbDataUri(video.title, '#c10841');
+    const videoRows = (video.formats && video.formats.video || [])
+      .map(function (item) { return buildFormatRow(item, 'video', video); })
+      .join('');
+    const mp3Rows = (video.formats && video.formats.mp3 || [])
+      .map(function (item) { return buildFormatRow(item, 'mp3', video); })
+      .join('');
+    const audioRows = (video.formats && video.formats.audio || [])
+      .map(function (item) { return buildFormatRow(item, 'audio', video); })
+      .join('');
+
+    const metaParts = ['Duration: ' + (video.duration || '00:00')];
+    if (video.channel) metaParts.push(video.channel);
+    else if (video.source) metaParts.push('Source: ' + video.source);
+
     converterOutput.classList.remove('d-none');
     converterOutput.innerHTML =
       '<div id="search_result">' +
         '<div class="convert-result">' +
           '<div class="col-md-5 video_data">' +
             '<div class="thumb_img">' +
-              '<img src="' + thumbSrc + '" alt="' + escapeHtml(video.title) + '">' +
+              '<img src="' + escapeHtml(thumbSrc) + '" alt="' + escapeHtml(video.title) + '">' +
             '</div>' +
             '<div class="img-title">' +
               '<h3>' + escapeHtml(video.title) + '</h3>' +
-              '<div class="video-meta">Duration: ' + escapeHtml(video.duration) + ' &bull; Source: ' + escapeHtml(video.source) + '</div>' +
+              '<div class="video-meta">' + escapeHtml(metaParts.join(' • ')) + '</div>' +
             '</div>' +
           '</div>' +
           '<div class="col-md-7 nav-tabsection">' +
@@ -244,33 +294,19 @@
               '<div class="tab-panel active" id="tab-video">' +
                 '<table class="table-detail">' +
                   '<thead><tr><th>Resolution</th><th>FileSize</th><th>Download</th></tr></thead>' +
-                  '<tbody>' +
-                    buildFormatRow('1080p (.mp4)', 'Full HD', '48.2 MB', video.title, 'MP4 1080p') +
-                    buildFormatRow('720p (.mp4)', 'HD', '26.7 MB', video.title, 'MP4 720p') +
-                    buildFormatRow('480p (.mp4)', '', '15.4 MB', video.title, 'MP4 480p') +
-                    buildFormatRow('360p (.mp4)', '', '8.9 MB', video.title, 'MP4 360p') +
-                  '</tbody>' +
+                  '<tbody>' + videoRows + '</tbody>' +
                 '</table>' +
               '</div>' +
               '<div class="tab-panel" id="tab-mp3">' +
                 '<table class="table-detail">' +
                   '<thead><tr><th>File type</th><th>FileSize</th><th>Action</th></tr></thead>' +
-                  '<tbody>' +
-                    buildFormatRow('MP3 - 320kbps', 'HQ', '7.8 MB', video.title, 'MP3 320kbps') +
-                    buildFormatRow('MP3 - 256kbps', '', '6.1 MB', video.title, 'MP3 256kbps') +
-                    buildFormatRow('MP3 - 192kbps', '', '4.6 MB', video.title, 'MP3 192kbps') +
-                    buildFormatRow('MP3 - 128kbps', '', '3.2 MB', video.title, 'MP3 128kbps') +
-                  '</tbody>' +
+                  '<tbody>' + mp3Rows + '</tbody>' +
                 '</table>' +
               '</div>' +
               '<div class="tab-panel" id="tab-audio">' +
                 '<table class="table-detail">' +
                   '<thead><tr><th>File type</th><th>FileSize</th><th>Action</th></tr></thead>' +
-                  '<tbody>' +
-                    buildFormatRow('M4A - 128kbps', '', '3.4 MB', video.title, 'M4A 128kbps') +
-                    buildFormatRow('WEBM - 160kbps', '', '3.9 MB', video.title, 'WEBM 160kbps') +
-                    buildFormatRow('MP3 - 64kbps', '', '1.7 MB', video.title, 'MP3 64kbps') +
-                  '</tbody>' +
+                  '<tbody>' + audioRows + '</tbody>' +
                 '</table>' +
               '</div>' +
             '</div>' +
@@ -292,52 +328,38 @@
       });
     });
 
-    // Bind download buttons
-    converterOutput.querySelectorAll('.inn-button').forEach(function (btn) {
+    // Bind real download buttons
+    converterOutput.querySelectorAll('.inn-button:not([disabled])').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        openConversionModal(btn.getAttribute('data-title'), btn.getAttribute('data-format'));
+        startRealDownload({
+          url: btn.getAttribute('data-url'),
+          title: btn.getAttribute('data-title'),
+          type: btn.getAttribute('data-type'),
+          quality: btn.getAttribute('data-quality'),
+          formatId: btn.getAttribute('data-format-id'),
+          label: btn.getAttribute('data-format-label')
+        });
       });
     });
   }
 
-  function buildFormatRow(label, badge, size, title, format) {
-    const badgeHtml = badge ? '<span class="quality-badge">' + escapeHtml(badge) + '</span>' : '';
-    return (
-      '<tr>' +
-        '<td>' + escapeHtml(label) + badgeHtml + '</td>' +
-        '<td>' + escapeHtml(size) + '</td>' +
-        '<td>' +
-          '<button type="button" class="inn-button" data-title="' + escapeHtml(title) + '" data-format="' + escapeHtml(format) + '">' +
-            '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">' +
-              '<path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5"/>' +
-              '<path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708z"/>' +
-            '</svg>' +
-            '<span>Download</span>' +
-          '</button>' +
-        '</td>' +
-      '</tr>'
-    );
-  }
-
   // Render 4-column search results grid for keyword queries
-  function renderSearchGrid(keyword) {
-    const items = [
-      { title: keyword + ' - Official HD Video', duration: '03:45', source: 'YouTube', accent: '#c10841' },
-      { title: keyword + ' (Full 4K 60fps Version)', duration: '05:12', source: 'YouTube', accent: '#ff0068' },
-      { title: keyword + ' - High Quality Audio Mix', duration: '04:08', source: 'YouTube', accent: '#4267b2' },
-      { title: keyword + ' - Live Acoustic Session', duration: '06:24', source: 'YouTube', accent: '#293a46' }
-    ];
+  function renderSearchGrid(results) {
+    if (!results || !results.length) {
+      showError('No videos found for that search query. Try another keyword or paste a direct video link.');
+      return;
+    }
 
     converterOutput.classList.remove('d-none');
     converterOutput.innerHTML =
       '<div id="SearchResultsDiv">' +
-        items
+        results
           .map(function (item, idx) {
-            const thumb = createThumbDataUri(item.title, item.accent);
+            const thumb = item.thumbnail || createThumbDataUri(item.title, '#c10841');
             return (
               '<div class="col-md-3">' +
                 '<div class="yt-mate-thumb" data-idx="' + idx + '">' +
-                  '<img class="vi_thumimage" src="' + thumb + '" alt="' + escapeHtml(item.title) + '">' +
+                  '<img class="vi_thumimage" src="' + escapeHtml(thumb) + '" alt="' + escapeHtml(item.title) + '">' +
                   '<div class="search-info"><h3>' + escapeHtml(item.title) + '</h3></div>' +
                   '<button type="button" class="downloaded-convert">Download</button>' +
                 '</div>' +
@@ -350,15 +372,41 @@
     converterOutput.querySelectorAll('.yt-mate-thumb').forEach(function (card) {
       card.addEventListener('click', function () {
         const idx = Number(card.getAttribute('data-idx'));
-        const selected = items[idx];
-        renderConvertResult({
-          title: selected.title,
-          duration: selected.duration,
-          source: selected.source,
-          thumb: createThumbDataUri(selected.title, selected.accent)
-        });
+        const selected = results[idx];
+        if (selected && selected.url) {
+          queryInput.value = selected.url;
+          fetchVideoInfo(selected.url);
+        }
       });
     });
+  }
+
+  async function fetchVideoInfo(url) {
+    showSpinner('Fetching available video & audio formats...');
+    try {
+      const resp = await fetch('/api/info?url=' + encodeURIComponent(url));
+      const data = await resp.json();
+      if (!resp.ok || data.error) {
+        throw new Error(data.error || 'Unable to fetch video information.');
+      }
+      renderConvertResult(data);
+    } catch (err) {
+      showError(err.message || 'Failed to connect to the U2GO backend server.');
+    }
+  }
+
+  async function fetchSearchResults(keyword) {
+    showSpinner('Searching videos for "' + keyword + '"...');
+    try {
+      const resp = await fetch('/api/search?q=' + encodeURIComponent(keyword));
+      const data = await resp.json();
+      if (!resp.ok || data.error) {
+        throw new Error(data.error || 'Search failed.');
+      }
+      renderSearchGrid(data.results || []);
+    } catch (err) {
+      showError(err.message || 'Failed to connect to the U2GO backend server.');
+    }
   }
 
   function handleSearchOrConvert(rawQuery) {
@@ -366,37 +414,15 @@
     suggestionBox.innerHTML = '';
 
     if (!q) {
-      converterOutput.classList.remove('d-none');
-      converterOutput.innerHTML =
-        '<div class="block_error"><p>Please enter a YouTube video URL or search keyword to start.</p></div>';
+      showError('Please enter a YouTube video URL or search keyword to start.');
       return;
     }
 
-    converterOutput.classList.remove('d-none');
-    converterOutput.innerHTML =
-      '<div class="spinner"><div class="spinner-ring"></div><span>Searching &amp; preparing formats...</span></div>';
-
-    window.setTimeout(function () {
-      const ytId = extractYouTubeId(q);
-      const isUrl = /^https?:\/\//i.test(q);
-      if (ytId) {
-        renderConvertResult({
-          title: 'YouTube Video (' + ytId + ')',
-          duration: '04:18',
-          source: 'youtube.com',
-          thumb: createThumbDataUri('youtube.com/watch?v=' + ytId, '#c10841')
-        });
-      } else if (isUrl) {
-        renderConvertResult({
-          title: 'Video from ' + q.replace(/^https?:\/\//i, '').slice(0, 42),
-          duration: '02:54',
-          source: 'Direct Link',
-          thumb: createThumbDataUri('Media Ready to Convert', '#4267b2')
-        });
-      } else {
-        renderSearchGrid(q);
-      }
-    }, 350);
+    if (isLikelyUrl(q)) {
+      fetchVideoInfo(normalizeUrl(q));
+    } else {
+      fetchSearchResults(q);
+    }
   }
 
   converterForm.addEventListener('submit', function (e) {
@@ -424,7 +450,7 @@
     },
     extension: {
       title: 'U2GO Chrome Extension',
-      html: '<p>Install the U2GO browser extension to add a quick one-click Download button directly beneath videos while browsing in Chrome.</p><p style="color:#666;font-size:13px;">Frontend UI preview — connect your Chrome Web Store listing URL here when publishing.</p>'
+      html: '<p>Install the U2GO browser extension to add a quick one-click Download button directly beneath videos while browsing in Chrome.</p>'
     }
   };
 
@@ -438,29 +464,91 @@
     modal.classList.add('d-none');
   }
 
-  function openConversionModal(title, format) {
+  function parseFilenameFromHeader(disposition, fallbackName) {
+    if (!disposition) return fallbackName;
+    const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+    if (utf8Match && utf8Match[1]) {
+      try {
+        return decodeURIComponent(utf8Match[1]);
+      } catch (_) {}
+    }
+    const asciiMatch = disposition.match(/filename="([^"]+)"/i);
+    return (asciiMatch && asciiMatch[1]) || fallbackName;
+  }
+
+  async function startRealDownload(opts) {
     openModal(
-      'Converting ' + format,
-      '<p><strong>' + escapeHtml(title) + '</strong></p>' +
+      'Converting ' + opts.label,
+      '<p><strong>' + escapeHtml(opts.title) + '</strong></p>' +
       '<div class="y2m-progress-wrap"><div class="y2m-progress-bar" id="y2mProgressBar"></div></div>' +
-      '<p id="y2mProgressText">Preparing ' + escapeHtml(format) + ' file...</p>'
+      '<p id="y2mProgressText">Downloading and converting <strong>' + escapeHtml(opts.label) + '</strong> on the U2GO server... Please wait.</p>'
     );
 
     const bar = document.getElementById('y2mProgressBar');
     const txt = document.getElementById('y2mProgressText');
-    let pct = 15;
+    let pct = 12;
     bar.style.width = pct + '%';
 
-    const timer = window.setInterval(function () {
-      pct = Math.min(100, pct + 28);
-      bar.style.width = pct + '%';
-      if (pct >= 100) {
-        window.clearInterval(timer);
-        txt.innerHTML =
-          'Conversion complete! <strong>' + escapeHtml(format) + '</strong> is ready.<br>' +
-          '<span style="color:#666;font-size:12px;">(Frontend UI demo — connect a backend media API to serve live file streams.)</span>';
+    const ticker = window.setInterval(function () {
+      pct = Math.min(88, pct + 6);
+      if (bar) bar.style.width = pct + '%';
+    }, 500);
+
+    try {
+      const qs = new URLSearchParams({
+        url: opts.url,
+        type: opts.type || 'video',
+        quality: opts.quality || '',
+        format_id: opts.formatId || ''
+      });
+
+      const resp = await fetch('/api/download?' + qs.toString());
+      window.clearInterval(ticker);
+
+      if (!resp.ok) {
+        let errMsg = 'Download failed on the server.';
+        try {
+          const errJson = await resp.json();
+          if (errJson && errJson.error) errMsg = errJson.error;
+        } catch (_) {}
+        throw new Error(errMsg);
       }
-    }, 220);
+
+      const blob = await resp.blob();
+      const ext = opts.type === 'mp3' ? '.mp3' : (opts.type === 'audio' ? '.m4a' : '.mp4');
+      const filename = parseFilenameFromHeader(
+        resp.headers.get('Content-Disposition'),
+        (opts.title || 'u2go_download') + ext
+      );
+
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(function () { URL.revokeObjectURL(blobUrl); }, 10000);
+
+      if (bar) bar.style.width = '100%';
+      if (txt) {
+        txt.innerHTML =
+          'Download ready! Saved <strong>' + escapeHtml(filename) + '</strong>.<br>' +
+          '<button type="button" class="y2m-modal-btn" id="y2mModalDoneBtn">Done</button>';
+        const doneBtn = document.getElementById('y2mModalDoneBtn');
+        if (doneBtn) doneBtn.addEventListener('click', closeModal);
+      }
+    } catch (err) {
+      window.clearInterval(ticker);
+      if (bar) {
+        bar.style.width = '100%';
+        bar.style.background = '#c10841';
+      }
+      if (txt) {
+        txt.innerHTML =
+          '<span style="color:#a94442;">' + escapeHtml(err.message || 'Conversion failed.') + '</span>';
+      }
+    }
   }
 
   document.querySelectorAll('[data-modal]').forEach(function (trigger) {

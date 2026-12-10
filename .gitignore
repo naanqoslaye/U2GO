@@ -12,3 +12,9 @@ desktop.ini
 # Logs & temp files
 *.log
 *.tmp
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
